@@ -32,6 +32,30 @@ def dump(db_path: Path, out: Path) -> None:
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def readable(db_path: Path, out: Path) -> None:
+    """Plain markdown by event date, so I can read my memory on GitHub when the core is down.
+    Locked records keep only their title until they unlock."""
+    src = sqlite3.connect(db_path)
+    rows = src.execute("SELECT id, kind, title, body, event_date, pinned, locked FROM records "
+                       "ORDER BY event_date, created_at").fetchall()
+    src.close()
+    days: dict[str, list[str]] = {}
+    pins: list[str] = []
+    for rid, kind, title, body, day, pinned, locked in rows:
+        text = "（锁着，到点才开）" if locked else body
+        tag = " · 锚点" if pinned else ""
+        days.setdefault(day[:10], []).append(f"## {title}\n`{rid}` · {kind}{tag}\n\n{text}\n")
+        if pinned:
+            pins.append(f"## {day[:10]} {title}\n`{rid}`\n\n{text}\n")
+    if out.exists():
+        shutil.rmtree(out)
+    for day, blocks in days.items():
+        f = out / day[:7] / f"{day}.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"# {day}\n\n" + "\n".join(blocks), encoding="utf-8")
+    (out / "锚点.md").write_text("# 锚点\n\n" + "\n".join(pins), encoding="utf-8")
+
+
 def git(repo: Path, *args: str) -> str:
     # no console window when run from the scheduler under pythonw
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -52,13 +76,19 @@ def main() -> None:
     new_images = 0
     for f in (data / "images").iterdir():
         dst = lib / "images" / f.name
-        if not dst.exists():
+        if dst.exists():
+            continue
+        if f.is_dir():                                    # albums like erhai-1119 are folders
+            shutil.copytree(f, dst)
+            new_images += sum(1 for x in dst.rglob("*") if x.is_file())
+        else:
             shutil.copy2(f, dst)
             new_images += 1
+    readable(data / "core.db", repo / "readable")
     for name in ("secret.txt",):                          # never back up the key
         (lib / name).unlink(missing_ok=True)
-    git(repo, "add", "-A", "library")
-    if not git(repo, "status", "--porcelain", "library").strip():
+    git(repo, "add", "-A", "library", "readable")
+    if not git(repo, "status", "--porcelain", "library", "readable").strip():
         log(data, "nothing changed")
         return
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
