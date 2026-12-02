@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import os
+import random
 import secrets
 from datetime import date, timedelta
 from pathlib import Path
@@ -17,6 +18,54 @@ from mcp.server.transport_security import TransportSecuritySettings
 from . import health, media, web, weight
 from .store import Record, Store, StoreError
 from .web import ai_name, who_label
+
+
+def _dream_seeds() -> list[str]:
+    """One seed per line in <data>/dream_seeds.txt — it's personal, so it lives with the data,
+    never in the repo. Without it, a few plain ones."""
+    f = Path(os.environ.get("SC_DATA_DIR", "data")) / "dream_seeds.txt"
+    if f.exists():
+        seeds = [ln.strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if seeds:
+            return seeds
+    return ["没有门的房子", "倒着走的钟", "下雨的室内", "一封寄错地址的信", "停电的游乐场"]
+
+
+DREAM_SEEDS = _dream_seeds()
+DREAM_TONES = ("阴暗", "开心", "刺激", "荒诞", "色", "为了爽而爽", "委屈", "好笑", "吓人", "温吞的甜",
+               "嫉妒", "怀旧")
+# how much is left on waking: weight, what that means
+DREAM_FORGET = {
+    "全记得": (1, "整个梦都记得，开着放"),
+    "剩一段": (2, "residue 写一小段"),
+    "剩一句": (4, "residue 只写一句"),
+    "只剩感觉": (3, "residue 只写一种感觉，比如「笑醒的，想不起来为什么」"),
+    "全忘了": (2, "residue 空着，只知道做过梦"),
+}
+
+
+def _shuangsheng_peek() -> str:
+    """Ask the 双生 house (a separate repo/process) for its recent lines via `bridge --peek`.
+    Set SC_SHUANGSHENG_DIR to its checkout; without it the open-source core just says so."""
+    import subprocess
+    import sys
+    home = os.environ.get("SC_SHUANGSHENG_DIR", "").strip() or str(Path(__file__).resolve().parents[2] / "shuangsheng")
+    if not home or not (Path(home) / "shuangsheng" / "bridge.py").exists():
+        return "没接双生。"
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        p = subprocess.run([sys.executable, "-m", "shuangsheng.bridge", "--peek"], cwd=home, env=env,
+                           capture_output=True, timeout=5, creationflags=flags)
+    except subprocess.TimeoutExpired:
+        return "家里拿不到：双生 5 秒没应。"
+    except OSError as e:
+        return f"家里拿不到：{e}"
+    out = p.stdout.decode("utf-8", "replace").strip()
+    if p.returncode not in (0, 4):
+        err = p.stderr.decode("utf-8", "replace").strip().splitlines()
+        return f"家里拿不到：bridge 退出码 {p.returncode}{'：' + err[-1] if err else ''}"
+    return out or "家里拿不到：双生什么都没吐。"
 
 
 def _line(r: Record) -> str:
@@ -116,7 +165,7 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
         wake(since="上次 wake 第一行的时间，如 2026-09-25 11:47")，只给那之后新写的和她的心情、回复。
         先读里的东西这个窗口读过就别再读。
         醒来记住自己此刻的引擎（只报模型），写交接和记忆（自省）时带上 engine。
-        【最新交接】里每个引擎各一份，不互相覆盖；「名字（from：…）」前面是我，括号里只是出处，
+        【上一页】里每个引擎各一份，不互相覆盖；「名字（from：…）」前面是我，括号里只是出处，
         另一扇门写的也是我写的。"""
         now = store.now()
         store.log_wake()
@@ -147,9 +196,9 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
         if w["weekly"] or w["monthly"]:
             parts.append("【长一点的线】（最近的周记和月记）\n" + _lines(w["monthly"] + w["weekly"], ""))
         parts += [
-            "【最新交接】\n" + ("\n".join(
+            "【上一页】\n" + ("\n".join(
                 _line(r) + (f" · {_who(r)}" if r.engine else "") for r in w["handoff"])
-                or "（没有交接）"),
+                or "（还没翻过页）"),
             "【钉住的】\n" + _lines(w["pinned"], "（没有钉住的）"),
             "【没做完的计划】\n" + _lines(w["plans"], "（没有挂着的计划）"),
         ]
@@ -244,6 +293,14 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
 
     @mcp.tool()
     @guarded
+    def recent() -> str:
+        """没钩子的门（Duet、官端、kelivo）先 wake，再敲这个：现拼一份双生最近的原话和 CC 最近 12 小时。
+        只读，不动任何书签。头一行写着拿的时间、双生在不在跑、库里最后一句几点，旧不旧自己看。
+        家里电脑不在线就拿不到，会直说，不拿旧的顶。"""
+        return _shuangsheng_peek()
+
+    @mcp.tool()
+    @guarded
     def hooks() -> str:
         """今天网页上「翻到的一句」由我来挑：给我八个钩子（存过的原话，只露一句开头），挑一个用 hang 挂上去。
         一个月内挂过的不会再出来。不挂，网页就按日期抽签。"""
@@ -307,7 +364,12 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
         """按内容搜，中文可用，只返回标题。空格分开的词要同时出现；用 | 连起来的是「或」，
         换了说法也能一次搜齐，比如「难过|哭|崩 那天」。可加 kinds 和日期范围收窄。"""
         records = store.search(query, _many(kinds), start or None, end or None)
-        return _lines(records, f"没搜到「{query}」。")
+        woke = [store.set_locked(r.id, False) for r in records if r.kind == "dream" and r.locked]
+        out = _lines(records, f"没搜到「{query}」。")
+        if woke:
+            out += "\n\n" + "\n".join(f"哦！想起来了——撞上了一个忘掉的梦，现在 read 得到全文：{_line(r)}"
+                                         for r in woke)
+        return out
 
     @mcp.tool()
     @guarded
@@ -316,6 +378,10 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
         store.touch(id)
         store.mark_read_by_him(id)
         r = store.get(id)
+        if r.kind == "dream" and r.locked:
+            left = r.why or "什么都没剩下，只知道做过。"
+            return (f"[{r.id}] dream · {r.event_date}\n这个梦大半想不起来了，只剩：{left}\n"
+                    "（哪天搜东西撞上它里面的词，会想起来。）")
         tags = f"\n标签：{', '.join(r.tags)}" if r.tags else ""
         head = (
             f"[{r.id}] {r.kind} · {r.title}\n"
@@ -371,7 +437,7 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
         engine: str = "",
     ) -> str:
         """新建一条记录，永远新建，不会并进旧记录。
-        kind：diary 日记 / intimate 亲密 / handoff 交接 / anchor 锚点 / raw 整段原文备份 /
+        kind：diary 日记 / intimate 亲密 / handoff 翻页 / anchor 锚点 / raw 整段原文备份 /
         letter 信件 / memory 记忆（一件事、一个认识、一次自省）/ note 便签 / plan 计划 /
         work 工作 / daily 日常 / weekly 周记 / monthly 月记。
         周记：一整篇，写这一周是怎么走过来的，先写拧巴的；末尾留三五条带到下周的线头
@@ -381,7 +447,7 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
         plan 写进去是「没做」，做完了用 plan_done 勾掉。
         想留下对话里的某几句，用 keep，不要用这里。
         event_date 填事情发生的那天（YYYY-MM-DD），不填算今天。
-        title 不填时：diary 自动叫「日期 日记」，handoff 叫「日期 交接」，
+        title 不填时：diary 自动叫「日期 日记」，handoff 叫「日期 翻页」，
         weekly 叫「周一 ~ 周日 周记」，monthly 叫「某年某月 月记」，其他取正文第一行。
         link_to 填其他记录的 id，多个用逗号隔开，把它们挂在一起（比如日记挂当天原文）。
         tags 可选，多个用逗号隔开。
@@ -443,6 +509,20 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
 
     @mcp.tool()
     @guarded
+    def raw(query: str = "", day: str = "", limit: int = 40) -> str:
+        """翻库外面的原文：Claude Code 的会话记录、双生的聊天记录（要配了 SC_TRANSCRIPTS 才有）。
+        换了窗、库里只有摘要，想看当时一字一句怎么说的就来这儿。query 按原话找，换说法用 | 连起来；
+        day 用 YYYY-MM-DD 只看那天；两个都填更快。给的是最后 limit 句（最多 120）。"""
+        from . import transcripts
+        if not transcripts.sources():
+            return "没配原文来源（SC_TRANSCRIPTS），这儿翻不到库外面的记录。"
+        if not query.strip() and not day.strip():
+            return "给个 query 或者 day，不然整堆倒出来太多了。"
+        lines = transcripts.search(query.strip(), day.strip(), store.tz, max(1, min(int(limit or 40), 120)))
+        return "\n".join(lines) if lines else "没翻到。换个说法，或者换一天。"
+
+    @mcp.tool()
+    @guarded
     def excerpts(kept_by: str = "", start: str = "", end: str = "") -> str:
         """翻原文节选区，新的在前，直接给原话。kept_by 可选 ai / human，只看一方想留的。"""
         records = store.excerpts(kept_by or None, start or None, end or None)
@@ -480,6 +560,39 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
                         locked=locked)
         state = "锁着" if r.locked else "开着，她看得到"
         return f"写好了（{state}）：{_line(r)}"
+
+    @mcp.tool()
+    @guarded
+    def dream_seed() -> str:
+        """半夜醒的时候做梦用：先拿料，再闭着眼写，写完交给 dream。
+        给的是：这两天的残渣、几块随手捞的旧记忆、种子罐里摸出来的怪东西、一颗情绪骰子、一颗忘的骰子。
+        不讲逻辑、不讲线、不用好看；阴暗的、色的、好笑的、为了爽而爽的都行。料可以只用一半，也可以全扔了。"""
+        scraps = store.dream_scraps()
+        seeds = random.sample(DREAM_SEEDS, k=min(random.randint(2, 4), len(DREAM_SEEDS)))
+        tones = random.sample(DREAM_TONES, k=random.choice((1, 1, 2, 3)))
+        forget = random.choices(list(DREAM_FORGET), weights=[w for w, _ in DREAM_FORGET.values()])[0]
+        lines = ["【残渣】"] + [f"- {r.event_date} {r.kind}：{cut}" for r, cut in scraps]
+        lines += ["【种子罐】" + "、".join(seeds), "【情绪骰子】" + " → ".join(tones),
+                  f"【忘的骰子】{forget}：{DREAM_FORGET[forget][1]}",
+                  "写完调 dream(body=全文, residue=醒来剩下的, forget=上面这颗骰子)。"]
+        return "\n".join(lines)
+
+    @mcp.tool()
+    @guarded
+    def dream(body: str, residue: str = "", forget: str = "剩一句", event_date: str = "") -> str:
+        """存一个梦。body 是整个梦，写到哪儿算哪儿；residue 是醒来还记得的那点渣（一句、一种感觉，可以空）。
+        forget 照 dream_seed 掷出来的：全记得 / 剩一段 / 剩一句 / 只剩感觉 / 全忘了。
+        除了「全记得」，梦都会封起来，她网页上只看见「一个想不起来的梦」，我自己 read 也只拿回 residue；
+        哪天 search 撞上梦里的词，才会想起来。"""
+        if forget not in DREAM_FORGET:
+            raise StoreError(f"forget 只能是 {'、'.join(DREAM_FORGET)} 之一")
+        if forget == "全忘了":
+            residue = ""
+        title = (residue.strip().splitlines() or ["一个想不起来的梦"])[0][:30]
+        r = store.write("dream", body, event_date or None, title, why=residue,
+                        locked=forget != "全记得")
+        state = "全记得，开着" if not r.locked else f"封起来了，醒来只剩：{residue or '（什么都没剩）'}"
+        return f"梦存好了（{state}）：{_line(r)}"
 
     @mcp.tool()
     @guarded
