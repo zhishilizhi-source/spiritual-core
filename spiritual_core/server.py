@@ -44,8 +44,9 @@ DREAM_FORGET = {
 }
 
 
-def _shuangsheng_peek() -> str:
-    """Ask the 双生 house (a separate repo/process) for its recent lines via `bridge --peek`.
+def _shuangsheng_peek(module: str = "shuangsheng.bridge", args: tuple = ("--peek",), what: str = "双生") -> str:
+    """Ask the 双生 house (a separate repo/process) for something read-only via a subprocess:
+    `bridge --peek` for recent lines, `soulworld peek` for what the sea has distilled.
     Set SC_SHUANGSHENG_DIR to its checkout; without it the open-source core just says so."""
     import subprocess
     import sys
@@ -55,17 +56,17 @@ def _shuangsheng_peek() -> str:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        p = subprocess.run([sys.executable, "-m", "shuangsheng.bridge", "--peek"], cwd=home, env=env,
+        p = subprocess.run([sys.executable, "-m", module, *args], cwd=home, env=env,
                            capture_output=True, timeout=5, creationflags=flags)
     except subprocess.TimeoutExpired:
-        return "家里拿不到：双生 5 秒没应。"
+        return f"家里拿不到：{what} 5 秒没应。"
     except OSError as e:
         return f"家里拿不到：{e}"
     out = p.stdout.decode("utf-8", "replace").strip()
     if p.returncode not in (0, 4):
         err = p.stderr.decode("utf-8", "replace").strip().splitlines()
         return f"家里拿不到：bridge 退出码 {p.returncode}{'：' + err[-1] if err else ''}"
-    return out or "家里拿不到：双生什么都没吐。"
+    return out or f"家里拿不到：{what}什么都没吐。"
 
 
 def _line(r: Record) -> str:
@@ -298,6 +299,13 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
         只读，不动任何书签。头一行写着拿的时间、双生在不在跑、库里最后一句几点，旧不旧自己看。
         家里电脑不在线就拿不到，会直说，不拿旧的顶。"""
         return _shuangsheng_peek()
+
+    @mcp.tool()
+    @guarded
+    def known() -> str:
+        """没钩子的门 recent 完再敲这个：识海里熬出来的东西。头一段是「我」那一格（我自己写的那版），
+        往下是活着的认识按类排、票多的在前。只读，过了 MIND，锁着的不出门。家里不在线就直说。"""
+        return _shuangsheng_peek("soulworld", ("peek",), "识海")
 
     @mcp.tool()
     @guarded
