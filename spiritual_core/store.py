@@ -1260,6 +1260,16 @@ class Store:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    # --- meta：零碎的键值（收件箱记哈希、攒醒来那一行用） ---
+
+    def meta_get(self, key: str) -> str | None:
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def meta_set(self, key: str, value: str) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, value))
+
     # --- anniversaries ---
 
     def anniversaries(self) -> list[dict]:

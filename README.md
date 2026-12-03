@@ -65,6 +65,30 @@ Apple Watch 的睡眠、心率、步数可以用 iPhone 快捷指令推进来：
 
 没有手表就不接，什么都不用填。页面上那块会换成一句提示，心情照样能挑，别的功能一样不少。
 
+## 灵核连不上的时候：往收件箱投
+
+cpolar 断了、电脑睡了、18200 挂了，日记照样要写，别等。往备份库（私有的那个 GitHub 仓库）的 `inbox/` 放一个 md：
+
+- 文件名：`日期-时分-kind-门.md`，比如 `2026-12-03-0820-diary-phone.md`
+- 开头几行照 `write` 的参数写 `键: 值`，能写的有 `kind`、`title`、`event_date`、`author`、`link_to`；`kind` 必填
+- 空一行，往下是正文
+
+```
+kind: diary
+title: 路上
+event_date: 2026-12-03
+
+正文……
+```
+
+灵核起来的时候收一回，`scripts/backup_to_git.py` 每次跑之前也收一回，不另开定时。收进去的挪进 `inbox/done/`；同一封投两次只收一回。拆不开的（开头坏了、kind 不认识、写不进去）原样留在 `inbox/`，库里多一条便签「收件箱有一封拆不开：文件名」。醒来 `wake` 的头几行会说上回醒到现在收进几封、哪几封拆不开。
+
+备份库默认找家目录下的 `spiritual-core-backup`，别处就设 `SC_BACKUP_REPO`。想手动收一回：`python scripts/inbox.py data`。
+
+手机版提示词里放这一段：
+
+> 灵核连不上（工具报错、超时）就别等，先把要写的投进备份库的 inbox/：文件名「日期-时分-kind-门.md」，开头几行写 kind、title、event_date（要的话再写 author、link_to），空一行往下是正文。灵核回来会自己收。
+
 ## 许可
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md)：随便看、随便改、自己用、给朋友用都行，**不许商用**。

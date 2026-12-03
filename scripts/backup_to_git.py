@@ -68,8 +68,26 @@ def log(data: Path, msg: str) -> None:
         f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {msg}\n")
 
 
+def take_inbox(data: Path, repo: Path) -> None:
+    """备份之前先收一回收件箱（灵核掉线时各扇门投进 inbox/ 的），收进来的这回就一起备份上去。"""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # 没 pip install 也找得到
+    from spiritual_core import inbox
+    from spiritual_core.store import Store
+    store = Store(data / "core.db")
+    try:
+        r = inbox.collect(store, repo)
+    finally:
+        store.close()
+    if r.got or r.dup or r.bad:
+        log(data, f"inbox: {r.line()}")
+
+
 def main() -> None:
     data, repo = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    try:
+        take_inbox(data, repo)
+    except Exception as e:                                # 收件箱出岔子不耽误备份
+        log(data, f"inbox FAILED: {type(e).__name__}: {e}")
     lib = repo / "library"
     (lib / "images").mkdir(parents=True, exist_ok=True)
     dump(data / "core.db", lib / "core.sql")

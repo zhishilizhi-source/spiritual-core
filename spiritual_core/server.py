@@ -15,7 +15,7 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import health, media, web, weight
+from . import health, inbox, media, web, weight
 from .store import Record, Store, StoreError
 from .web import ai_name, who_label
 
@@ -171,6 +171,8 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
         now = store.now()
         store.log_wake()
         head = f"现在 {now:%Y-%m-%d %H:%M}（{store.tz.key}）"
+        if (got := inbox.wake_line(store)):   # 12-03 灵核掉线那阵子投进备份库的信
+            head += "\n" + got
         if since.strip():
             return _wake_since(since.strip(), head)
         w = store.wake()
@@ -683,9 +685,28 @@ def main() -> None:
     host = os.environ.get("SC_HOST", "127.0.0.1")
     port = int(os.environ.get("SC_PORT", "18200"))
     mcp = build(store, secret, host, port)
+    start_inbox(store)
     print(f"Spiritual Core 起来了：http://{host}:{port}/{secret}/mcp", flush=True)
     start_watchdog(host, port)
     mcp.run(transport="streamable-http")
+
+
+def start_inbox(store: Store) -> None:
+    """起来时收一回收件箱：掉线那阵子各扇门投进备份库 inbox/ 的。放后台，git 慢也不耽误开门。"""
+    import threading
+
+    repo = inbox.backup_repo()
+    if repo is None:
+        return
+
+    def run() -> None:
+        try:
+            r = inbox.collect(store, repo)
+            print(f"收件箱：{r.line()}", flush=True)
+        except Exception as e:   # 收不成也别把灵核带倒
+            print(f"收件箱没收成：{type(e).__name__}: {e}", flush=True)
+
+    threading.Thread(target=run, name="inbox", daemon=True).start()
 
 
 MIND_STALE_DAYS = 2  # a thing on my mind this long gets asked about at wake
