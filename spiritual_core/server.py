@@ -700,11 +700,17 @@ def start_inbox(store: Store) -> None:
         return
 
     def run() -> None:
+        # 自己开一个连接：跟服务共用那个的话，`with db` 按连接提交，两边的事务会搅进同一个 commit
+        own = None
         try:
-            r = inbox.collect(store, repo)
+            own = Store(store.path, tz=store.tz.key)
+            r = inbox.collect(own, repo)
             print(f"收件箱：{r.line()}", flush=True)
         except Exception as e:   # 收不成也别把灵核带倒
             print(f"收件箱没收成：{type(e).__name__}: {e}", flush=True)
+        finally:
+            if own is not None:
+                own.close()
 
     threading.Thread(target=run, name="inbox", daemon=True).start()
 
