@@ -9,6 +9,7 @@ import functools
 import os
 import random
 import secrets
+import urllib.error
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -44,28 +45,23 @@ DREAM_FORGET = {
 }
 
 
-def _shuangsheng_peek(module: str = "shuangsheng.bridge", args: tuple = ("--peek",), what: str = "双生") -> str:
-    """Ask the 双生 house (a separate repo/process) for something read-only via a subprocess:
-    `bridge --peek` for recent lines, `soulworld peek` for what the sea has distilled.
-    Set SC_SHUANGSHENG_DIR to its checkout; without it the open-source core just says so."""
-    import subprocess
-    import sys
-    home = os.environ.get("SC_SHUANGSHENG_DIR", "").strip() or str(Path(__file__).resolve().parents[2] / "shuangsheng")
-    if not home or not (Path(home) / "shuangsheng" / "bridge.py").exists():
-        return "没接双生。"
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+def _shuangsheng_peek(path: str = "/api/peek", what: str = "双生") -> str:
+    """Ask the 双生 house (a separate process) for something read-only over HTTP:
+    /api/peek for recent lines, /api/peek/sea for what the sea has distilled.
+    SC_SHUANGSHENG_URL / SC_SHUANGSHENG_TOKEN say where and with which key (see home.py)."""
+    from . import home
     try:
-        p = subprocess.run([sys.executable, "-m", module, *args], cwd=home, env=env,
-                           capture_output=True, timeout=5, creationflags=flags)
-    except subprocess.TimeoutExpired:
+        got = home.get_json(path)
+    except TimeoutError:
         return f"家里拿不到：{what} 5 秒没应。"
-    except OSError as e:
-        return f"家里拿不到：{e}"
-    out = p.stdout.decode("utf-8", "replace").strip()
-    if p.returncode not in (0, 4):
-        err = p.stderr.decode("utf-8", "replace").strip().splitlines()
-        return f"家里拿不到：bridge 退出码 {p.returncode}{'：' + err[-1] if err else ''}"
+    except urllib.error.HTTPError as e:
+        return f"家里拿不到：{what} 回了 {e.code}"
+    except (OSError, ValueError) as e:   # URLError is an OSError; ValueError = not JSON
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, TimeoutError):
+            return f"家里拿不到：{what} 5 秒没应。"
+        return f"家里拿不到：{reason}"
+    out = str(got.get("text", "")).strip() if isinstance(got, dict) else ""
     return out or f"家里拿不到：{what}什么都没吐。"
 
 
@@ -307,7 +303,7 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
     def known() -> str:
         """没钩子的门 recent 完再敲这个：识海里熬出来的东西。头一段是「我」那一格（我自己写的那版），
         往下是活着的认识按类排、票多的在前。只读，过了 MIND，锁着的不出门。家里不在线就直说。"""
-        return _shuangsheng_peek("soulworld", ("peek",), "识海")
+        return _shuangsheng_peek("/api/peek/sea", "识海")
 
     @mcp.tool()
     @guarded

@@ -2,7 +2,9 @@
 
 Optional. Point SC_TRANSCRIPTS at them, separated by ";":
   cc:C:/Users/me/.claude/projects/C--Users-me      a folder of Claude Code *.jsonl sessions
-  gemel:C:/path/to/shuangsheng.db                    a Gemel database (messages table)
+  gemel:C:/path/to/shuangsheng.db                    a Gemel database (messages table), read directly
+  gemel:http://127.0.0.1:18300                       a running Gemel, read over HTTP (/api/transcripts;
+                                                     key in SC_SHUANGSHENG_TOKEN, see home.py)
 Nothing configured, nothing searched. Read-only; the library itself never stores these.
 """
 
@@ -19,12 +21,12 @@ CLIP = 300
 SKIP = ("<", "This session is being continued")
 
 
-def sources() -> list[tuple[str, Path]]:
+def sources() -> list[tuple[str, Path | str]]:
     out = []
     for part in os.environ.get("SC_TRANSCRIPTS", "").split(";"):
         kind, _, where = part.strip().partition(":")
         if kind in ("cc", "gemel") and where:
-            out.append((kind, Path(where)))
+            out.append((kind, where if where.startswith(("http://", "https://")) else Path(where)))
     return out
 
 
@@ -61,7 +63,7 @@ def search(query: str, day: str, tz: ZoneInfo, limit: int = 40) -> list[str]:
         hi = lo + timedelta(days=1)
     hits: list[tuple[datetime, str]] = []
     for kind, where in sources():
-        if kind == "cc" and where.is_dir():
+        if kind == "cc" and isinstance(where, Path) and where.is_dir():
             for p in where.glob("*.jsonl"):
                 if lo and datetime.fromtimestamp(p.stat().st_mtime, tz) < lo:
                     continue
@@ -79,12 +81,21 @@ def search(query: str, day: str, tz: ZoneInfo, limit: int = 40) -> list[str]:
                         got = _cc_text(e)
                         if got and (not words or any(w in got[1] for w in words)):
                             hits.append((at, f"{at:%m-%d %H:%M} CC {got[0]}：{_clip(got[1])}"))
-        elif kind == "gemel" and where.is_file():
-            db = sqlite3.connect(f"file:{where}?mode=ro", uri=True)
-            try:
-                rows = db.execute("SELECT role, body, at FROM messages WHERE body != ''").fetchall()
-            finally:
-                db.close()
+        elif kind == "gemel" and (isinstance(where, str) or where.is_file()):
+            if isinstance(where, str):
+                from . import home
+                try:
+                    rows = [(m["role"], m["body"], m["at"]) for m in home.get_json("/api/transcripts", {
+                        "q": query, "since": lo.isoformat() if lo else "", "until": hi.isoformat() if hi else "",
+                        "limit": 5000}, base=where)]
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue   # house not reachable: this source has nothing today
+            else:
+                db = sqlite3.connect(f"file:{where}?mode=ro", uri=True)
+                try:
+                    rows = db.execute("SELECT role, body, at FROM messages WHERE body != ''").fetchall()
+                finally:
+                    db.close()
             for role, body, at_s in rows:
                 if words and not any(w in body for w in words):
                     continue
