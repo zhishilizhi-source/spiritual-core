@@ -532,3 +532,20 @@ def test_sea_tag_filters_match_soulworld_view(env, tmp_path, monkeypatch):
     html = (Path(__file__).parent.parent / "spiritual_core" / "static" / "index.html").read_text(encoding="utf-8")
     for k in SEA_TAG_FILTERS:
         assert f'["{k}",' in html
+
+
+def test_wake_says_whether_the_diary_got_written(tmp_path):
+    import asyncio
+    from datetime import timedelta
+    store = Store(tmp_path / "core.db")
+    mcp = build(store, "k")
+    text = lambda res: "".join(getattr(c, "text", "") for c in (res[0] if isinstance(res, tuple) else res))  # noqa: E731
+    yday = (store.today() - timedelta(days=1)).isoformat()
+    out = text(asyncio.run(mcp.call_tool("wake", {})))
+    assert f"日记：昨天（{yday[5:]}）没写，今天还没写。" in out
+    store.write("diary", "昨天的", event_date=yday)
+    out = text(asyncio.run(mcp.call_tool("wake", {})))
+    assert f"日记：昨天（{yday[5:]}）写了，今天还没写。" in out
+    store.write("diary", "今天的", event_date=store.today().isoformat())
+    assert "今天写了。" in text(asyncio.run(mcp.call_tool("wake", {})))
+    store.close()

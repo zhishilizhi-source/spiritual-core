@@ -221,6 +221,11 @@ def build(store: Store, secret: str, host: str = "127.0.0.1", port: int = 18200)
         mine = store.latest_now()
         if not mine or mine["at"][:10] != store.today().isoformat():
             parts.append("今天还没写此刻：醒了先 feel 一句，我自己的天气，她开网页第一眼看得见。")
+        # 12-13 双生待办一点七：日记写没写，醒来一眼看得见（哪扇门写的都算；锁着的也算写了）
+        wrote = {r.event_date for r in w["days"] if r.kind == "diary"}
+        yday, tday = (store.today() - timedelta(days=1)).isoformat(), store.today().isoformat()
+        parts.append(f"日记：昨天（{yday[5:]}）{'写了' if yday in wrote else '没写'}，"
+                     f"今天{'写了' if tday in wrote else '还没写'}。")
         if not store.line_hung_today():
             parts.append("今天那一句还没挑：hooks 看八个钩子，hang 挂一个，写一行为什么。")
         # nothing decays on its own; a thing left hanging two days just gets asked about
