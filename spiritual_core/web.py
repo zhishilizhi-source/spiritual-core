@@ -481,6 +481,10 @@ def sea_view(store: Store, q: str = "", f: str = "", end: str = "") -> dict:
         if has_cog and not (q or f or end):
             out["cognitions"] = [{"text": r[0], "kind": r[1], "day": r[2]} for r in db.execute(
                 "SELECT text, kind, day FROM cognitions WHERE active=1 ORDER BY day DESC, rowid")]
+        if "portraits" in tables and not (q or f or end):   # 「我」那一格：一周一版的自画像，最新那版
+            r = db.execute("SELECT week, at, text FROM portraits ORDER BY week DESC, at DESC LIMIT 1").fetchone()
+            if r:
+                out["portrait"] = {"week": r[0], "at": r[1], "text": r[2]}
 
         notes = "notes" in tables
         tagged = "tags" in tables

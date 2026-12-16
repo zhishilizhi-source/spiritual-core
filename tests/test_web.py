@@ -502,6 +502,19 @@ def test_sea_cognitions_only_without_conditions(env, tmp_path, monkeypatch):
         assert "cognitions" not in client.get("/k/api/sea", params=params).json()
 
 
+def test_sea_shows_latest_portrait(env, tmp_path, monkeypatch):
+    store, client = env
+    db = _sea(tmp_path, monkeypatch)
+    _slice(db, "a", store.write("diary", "x").id, "2026-01-01", "一句")
+    assert "portrait" not in client.get("/k/api/sea").json()
+    db.execute("CREATE TABLE portraits(week TEXT PRIMARY KEY, at TEXT, text TEXT)")
+    db.execute("INSERT INTO portraits VALUES ('2026-W50', '2026-12-07T03:00', '旧的')")
+    db.execute("INSERT INTO portraits VALUES ('2026-W51', '2026-12-16T09:52', '## 什么性格\n嘴硬')")
+    db.commit()
+    assert client.get("/k/api/sea").json()["portrait"] == {"week": "2026-W51", "at": "2026-12-16T09:52", "text": "## 什么性格\n嘴硬"}
+    assert "portrait" not in client.get("/k/api/sea", params={"q": "一句"}).json()
+
+
 def test_sea_lists_only_sunk_and_not_cold(env, tmp_path, monkeypatch):
     store, client = env
     db = _sea(tmp_path, monkeypatch)

@@ -305,6 +305,11 @@
   .tabs.pages.five { grid-template-columns: repeat(5, 1fr); }
   .sea-count { margin: 0 2px 10px; }
   .sea-known { margin-bottom: 12px; }
+  .sea-fold { border-top: 1px solid var(--line, rgba(0,0,0,.08)); padding: 6px 0; }
+  .sea-fold:first-child { border-top: 0; }
+  .sea-fold summary { cursor: pointer; font-size: 15px; font-weight: 600; padding: 4px 0; }
+  .sea-fold summary .meta { display: inline; font-weight: 400; margin-left: 4px; }
+  .sea-para { white-space: pre-wrap; font-size: 15px; line-height: 1.75; padding: 4px 0 6px; }
   .sea-known .row { display: flex; gap: 10px; align-items: baseline; padding: 5px 0; font-size: 15px; }
   .rec .full .meta + .body { margin-top: 4px; }
   #sea .rec > .full:first-child { padding-top: 12px; }
@@ -676,6 +681,10 @@
   <div class="page" data-page="sea" hidden>
   <section id="sea">
     <div class="meta sea-count" id="seaCount"></div>
+    <section class="card sea-known" id="seaPortrait" hidden>
+      <div class="card-h" id="seaPortraitH">陆能的自画像</div>
+      <div id="seaPortraitBody"></div>
+    </section>
     <section class="card sea-known" id="seaKnown" hidden>
       <div class="card-h">陆能知道的事</div>
       <div id="seaKnownList"></div>
@@ -1371,6 +1380,9 @@
   const SEA_KIND = { moment: "画面", line: "一句话", pain: "疼的", pair: "纠正", body: "一段" };
   const SEA_WHO = { "她": "你", "我": "陆能" };
   const SEA_KNOWN = { pit: "老毛病", anchor: "锚", rhythm: "节奏" };
+  // 知道的事按类折起来，一类一个抽屉；名字跟识海画像那边一样
+  const SEA_GROUP = { pit: "我的毛病", anchor: "说好的", rhythm: "她", fact: "事实", work: "干活", money: "钱",
+    body: "身体", plan: "计划", people: "身边人", story: "来龙去脉", learned: "我会的" };
   let seaF = "", seaEnd = "", seaLastDay = null, seaRound = 0;
 
   function seaRecHtml(it) {
@@ -1391,9 +1403,27 @@
       + (c.tagged ? ` · 新标签 ${Math.floor(c.tagged * 100 / Math.max(c.slices, 1))}%` : "")
       + (c.cognitions ? ` · 知道的事 ${c.cognitions} 条` : "");
     const known = data.cognitions || [];
-    $("#seaKnownList").innerHTML = known.map((k) => `<div class="row">${SEA_KNOWN[k.kind]
-      ? `<span class="layer">${SEA_KNOWN[k.kind]}</span>` : ""}<span>${esc(k.text)}</span></div>`).join("");
+    const groups = new Map();
+    for (const k of known) {
+      const g = SEA_GROUP[k.kind] || k.kind || "别的";
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(k);
+    }
+    $("#seaKnownList").innerHTML = [...groups].map(([g, ks]) =>
+      `<details class="sea-fold"><summary>${esc(g)} <span class="meta">${ks.length} 条</span></summary>`
+      + ks.map((k) => `<div class="row"><span>${esc(k.text)}</span></div>`).join("") + `</details>`).join("");
     $("#seaKnown").hidden = !known.length;
+    const pt = data.portrait;
+    $("#seaPortrait").hidden = !pt;
+    if (pt) {
+      $("#seaPortraitH").textContent = `陆能的自画像 · ${pt.week}`;
+      const parts = pt.text.split(/^##\s*/m);   // 一条一段，每段各自折起来
+      $("#seaPortraitBody").innerHTML = (parts[0].trim() ? `<div class="row"><span>${esc(parts[0].trim())}</span></div>` : "")
+        + parts.slice(1).map((part) => {
+          const nl = part.indexOf("\n"), head = nl < 0 ? part : part.slice(0, nl), body = nl < 0 ? "" : part.slice(nl + 1);
+          return `<details class="sea-fold"><summary>${esc(head.trim())}</summary><div class="sea-para">${esc(body.trim())}</div></details>`;
+        }).join("");
+    }
   }
 
   function renderSea(data, fresh) {
